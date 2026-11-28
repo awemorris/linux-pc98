@@ -140,9 +140,17 @@ EXPORT_SYMBOL_GPL(pc9800_get_boot_disk_geometry_for);
 #define RTC_STB		0x08
 #define RTC_CLK		0x10
 
-#define RTC_CMD_HOLD	0x00
+#define RTC_CMD_HOLD	0x00 |07
 #define RTC_CMD_SHIFT	0x01
+#define RTC_CMD_SHIFT_C0	0x20 |07
+#define RTC_CMD_SHIFT_C1	0x00 |07
+#define RTC_CMD_SHIFT_C2	0x00 |07
+#define RTC_CMD_SHIFT_C3	0x00 |07
 #define RTC_CMD_READ	0x03
+#define RTC_CMD_READ_C0	0x20 |07
+#define RTC_CMD_READ_C1	0x20 |07
+#define RTC_CMD_READ_C2	0x00 |07
+#define RTC_CMD_READ_C3	0x00 |07
 
 static void pc9800_emergency_restart(void)
 {
@@ -157,6 +165,7 @@ static void pc9800_restart(char *cmd)
 	pc9800_emergency_restart();
 }
 
+
 /*
  * The RTC wants a couple of microseconds per edge, and udelay() is not
  * calibrated yet when the wallclock is first read, so spend the time the way
@@ -170,16 +179,21 @@ static void pc9800_io_wait(void)
 
 static void pc9800_rtc_cmd(u8 cmd)
 {
-	outb(cmd, PC98_RTC_CTRL);		/* select the command */
-	pc9800_io_wait();
-	outb(cmd | RTC_STB, PC98_RTC_CTRL);	/* strobe runs it */
-	pc9800_io_wait();
+/*	outb(cmd, PC98_RTC_CTRL);		 select the command */
+	outb(cmd | RTC_STB, PC98_RTC_CTRL);	/* strobe runs command that previously set*/
 	outb(cmd, PC98_RTC_CTRL);
-	pc9800_io_wait();
+	outb(cmd, PC98_IO_WAIT);
+}
+
+static void pc9800_rtc_se_cmd(u8 cmd)
+{
+	outb(cmd, PC98_RTC_CTRL);		/* select the command */
+	outb(cmd, PC98_IO_WAIT);
+	outb(cmd | RTC_CLK, PC98_RTC_CTRL);	/* set clk instead of strobe */
 }
 
 /* Registers shift out least significant bit first, seconds first. */
-static u8 pc9800_rtc_shift_byte(void)
+static u8 pc9800_rtc_shift_byte(u8 cmd)
 {
 	u8 val = 0;
 	int i;
@@ -187,10 +201,10 @@ static u8 pc9800_rtc_shift_byte(void)
 	for (i = 0; i < 8; i++) {
 		if (inb(PC98_RTC_DATA) & 1)
 			val |= 1 << i;
-		outb(RTC_CLK, PC98_RTC_CTRL);
-		pc9800_io_wait();
-		outb(0, PC98_RTC_CTRL);
-		pc9800_io_wait();
+		outb(cmd | RTC_CLK, PC98_RTC_CTRL);
+		outb(0, PC98_IO_WAIT);
+		outb(cmd, PC98_RTC_CTRL);
+		outb(0, PC98_IO_WAIT);
 	}
 	return val;
 }
@@ -206,20 +220,41 @@ static void pc9800_get_wallclock(struct timespec64 *now)
 	 * Firmware is free to leave that mode selected.  Select the format
 	 * decoded below explicitly instead of inheriting the firmware state.
 	 */
+
 	outb(0, PC98_RTC_MODE);
 	pc9800_io_wait();
+	pc9800_io_wait();
 
-	pc9800_rtc_cmd(RTC_CMD_READ);		/* latch the current time */
-	pc9800_rtc_cmd(RTC_CMD_SHIFT);		/* and start clocking it out */
+	/*
+	 * parallel mode
+	 */
+	//	pc9800_rtc_cmd(RTC_CMD_READ);		/* latch the current time */
+	//	pc9800_rtc_cmd(RTC_CMD_SHIFT);		/* and start clocking it out */
+	pc9800_rtc_se_cmd(RTC_CMD_READ_C0);
+	pc9800_rtc_se_cmd(RTC_CMD_READ_C1);
+	pc9800_rtc_se_cmd(RTC_CMD_READ_C2);
+	pc9800_rtc_se_cmd(RTC_CMD_READ_C3);
+	pc9800_rtc_cmd(07);
+	pc9800_rtc_se_cmd(RTC_CMD_SHIFT_C0);
+	pc9800_rtc_se_cmd(RTC_CMD_SHIFT_C1);
+	pc9800_rtc_se_cmd(RTC_CMD_SHIFT_C2);
+	pc9800_rtc_se_cmd(RTC_CMD_SHIFT_C3);
+	pc9800_rtc_cmd(07);
+	pc9800_io_wait();		/* 20uSec.Max */
 
-	sec		= pc9800_rtc_shift_byte();
-	min		= pc9800_rtc_shift_byte();
-	hour		= pc9800_rtc_shift_byte();
-	day		= pc9800_rtc_shift_byte();
-	month_week	= pc9800_rtc_shift_byte();
-	year		= pc9800_rtc_shift_byte();
+	sec		= pc9800_rtc_shift_byte(07);
+	min		= pc9800_rtc_shift_byte(07);
+	hour		= pc9800_rtc_shift_byte(07);
+	day		= pc9800_rtc_shift_byte(07);
+	month_week	= pc9800_rtc_shift_byte(07);
+	year		= pc9800_rtc_shift_byte(07);
 
-	pc9800_rtc_cmd(RTC_CMD_HOLD);
+//	pc9800_rtc_cmd(RTC_CMD_HOLD);
+	pc9800_rtc_se_cmd(RTC_CMD_HOLD);
+	pc9800_rtc_se_cmd(RTC_CMD_HOLD);
+	pc9800_rtc_se_cmd(RTC_CMD_HOLD);
+	pc9800_rtc_se_cmd(RTC_CMD_HOLD);
+	pc9800_rtc_cmd(07);
 
 	/* Everything is BCD except the month, which is a plain 1-12 in the top
 	 * nibble with the weekday below it. The year has two digits. */
